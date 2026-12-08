@@ -50,7 +50,8 @@ type TransactionItem = {
 
 type ActiveTab = 'dashboard' | 'wallets' | 'transactions' | 'profile';
 
-const DEVELOPER_EMAIL = 'agungsurya96@tutamail.com';
+const DEVELOPER_EMAIL = 'agungsurya96@protonmail.com';
+const IDLE_TIMEOUT_MS = 2 * 60 * 1000; // 2 menit (120.000 ms)
 
 function toLocalDateStr(date: Date) {
   const y = date.getFullYear();
@@ -66,6 +67,7 @@ export default function HomePage() {
   const [userEmail, setUserEmail] = useState<string>('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [idleExpiredNotice, setIdleExpiredNotice] = useState(false);
 
   // Account security modals
   const [showEmailModal, setShowEmailModal] = useState(false);
@@ -157,6 +159,69 @@ export default function HomePage() {
       window.removeEventListener('focus', syncDeviceTime);
     };
   }, []);
+
+  // AUTO-LOGOUT SETELAH 2 MENIT TIDAK ADA AKTIVITAS
+  useEffect(() => {
+    if (!userId) return;
+
+    let lastActivityAt = Date.now();
+    let isLoggingOut = false;
+
+    const triggerAutoLogout = async () => {
+      if (isLoggingOut) return;
+      isLoggingOut = true;
+
+      setShowAddModal(false);
+      setShowEmailModal(false);
+      setShowPasswordModal(false);
+      setEditingWallet(null);
+      setEditingTx(null);
+      setIdleExpiredNotice(true);
+
+      await supabase.auth.signOut();
+      setUserId(null);
+    };
+
+    const resetActivity = () => {
+      lastActivityAt = Date.now();
+    };
+
+    const checkIdle = () => {
+      if (Date.now() - lastActivityAt >= IDLE_TIMEOUT_MS) {
+        triggerAutoLogout();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkIdle();
+      }
+    };
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'touchstart',
+      'scroll',
+      'click',
+    ];
+
+    activityEvents.forEach((evt) =>
+      window.addEventListener(evt, resetActivity, { passive: true })
+    );
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const idleInterval = setInterval(checkIdle, 5000);
+
+    return () => {
+      activityEvents.forEach((evt) =>
+        window.removeEventListener(evt, resetActivity)
+      );
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      clearInterval(idleInterval);
+    };
+  }, [userId]);
 
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -269,6 +334,7 @@ export default function HomePage() {
       const uid = user?.id ?? null;
       setUserId(uid);
       if (uid) {
+        setIdleExpiredNotice(false);
         const metaAvatar =
           typeof user?.user_metadata?.avatar_url === 'string'
             ? user.user_metadata.avatar_url
@@ -479,6 +545,9 @@ export default function HomePage() {
 
         if (error) {
           alert('Username/email atau password salah.');
+        } else {
+          setIdleExpiredNotice(false);
+          setPassword('');
         }
       }
     } finally {
@@ -923,9 +992,9 @@ export default function HomePage() {
             </p>
             <p>
               <strong className={isDark ? 'text-white' : 'text-slate-900'}>
-                4. Profil, Foto & Saran:
+                4. Keamanan Auto-Logout 2 Menit:
               </strong>{' '}
-              Upload foto profil, ganti email/password, atau kirim saran & masukan langsung dari tab Profil Akun.
+              Demi menjaga privasi data keuanganmu, akun otomatis keluar jika tidak ada aktivitas selama 2 menit.
             </p>
           </div>
 
@@ -1020,6 +1089,12 @@ export default function HomePage() {
               </p>
             </div>
           </div>
+
+          {idleExpiredNotice && (
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/12 px-3.5 py-2.5 text-center text-xs font-medium text-amber-400">
+              Sesi berakhir otomatis karena tidak ada aktivitas selama 2 menit. Silakan login kembali.
+            </div>
+          )}
 
           <div
             className={`grid grid-cols-2 gap-1 p-1 rounded-2xl border ${
